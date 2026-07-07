@@ -1,0 +1,395 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>銀層 Silver - OCR數據分析系統</title>
+    <link
+      href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
+      rel="stylesheet"
+    />
+    <style>
+      .table-scroll {
+        max-height: 420px;
+        overflow: auto;
+      }
+      #silver-quality-card.border-pass { border-color: var(--bs-success) !important; }
+      #silver-quality-card.border-warn { border-color: var(--bs-warning) !important; }
+      #silver-quality-card.border-fail { border-color: var(--bs-danger) !important; }
+    </style>
+  </head>
+  <body class="bg-light">
+    <div class="container py-4" style="max-width: 960px">
+      {% include 'includes/pipeline_nav.html' %}
+
+      <h1 class="h4 mb-2">銀層 Silver：物理清洗、分詞與 MERGE</h1>
+      <p class="text-muted small mb-3">
+        從 Bronze OCR 讀取 → <strong>Bronze 列級隔離</strong>（無效 OCR 寫入
+        <code>{{ bronze_quarantine_path }}</code>）→ <code>cleaned_text</code> → Jieba → MERGE 至
+        <code>{{ silver_path }}</code>。ETL 完成後另跑<strong>銀層品質閘門</strong>（領域停用詞在 Gold 套用）。
+      </p>
+      <p class="text-muted small mb-3">
+        <strong>三層熔斷</strong>（預設 soft）：≤10% 僅隔離；>10% 軟熔斷（好列仍進 Silver、擋核准、WARN 通知）；
+        ≥30% 硬熔斷（不進 Silver、ALERT）。門檻見 <code>BRONZE_QUARANTINE_*</code>。
+      </p>
+      <div class="alert alert-info small py-2 mb-4">
+        <strong>建議下一步：</strong>
+        {% if selected_dataset_id and silver_rows and silver_rows|length > 0 %}
+          銀層已有資料 →
+          <a href="{{ url_for('pipeline_gold_page', dataset_id=selected_dataset_id) }}">金層 Gold ETL</a>
+        {% elif selected_dataset_id %}
+          請先確認銅層 OCR 已完成 →
+          <a href="{{ url_for('pipeline_bronze_page', dataset_id=selected_dataset_id) }}">返回銅層</a>
+        {% else %}
+          請在上方選擇 <code>dataset_id</code> 後執行 Silver ETL。
+        {% endif %}
+      </div>
+
+      <div class="card shadow-sm mb-4">
+        <div class="card-body">
+          <h2 class="h6 mb-3">執行 Silver ETL</h2>
+          <div class="mb-3">
+            <label class="form-label">管理 Token（可選）</label>
+            <input
+              class="form-control form-control-sm"
+              type="password"
+              id="admin_token"
+              placeholder="若設定了 ADMIN_TOKEN"
+              autocomplete="off"
+            />
+          </div>
+          <button type="button" class="btn btn-primary" id="btn-run-silver">執行 Silver OCR ETL</button>
+          <p class="small mt-2 mb-0" id="silver-etl-note"></p>
+          {% if latest_silver_metric %}
+            <div class="alert alert-light border small py-2 mt-3 mb-0">
+              <strong>最近一次 Silver ETL：</strong>
+              status={{ latest_silver_metric.status }} · duration={{ latest_silver_metric.duration_ms or '—' }} ms
+              {% if latest_silver_metric.silver_transform_version %}
+                · transform={{ latest_silver_metric.silver_transform_version }}
+              {% endif %}
+              {% if latest_silver_metric.error %}<br />錯誤：{{ latest_silver_metric.error }}{% endif %}
+            </div>
+          {% endif %}
+        </div>
+      </div>
+
+      {% set quality = latest_silver_quality %}
+      {% include 'includes/silver_quality_panel.html' %}
+
+      <section class="card shadow-sm mb-4">
+        <div class="card-header py-2"><strong>銀層分詞狀態</strong></div>
+        <div class="card-body small">
+          {% include 'includes/dictionary_status_silver_panel.html' %}
+          <p class="text-muted small mb-0 mt-2">
+            領域停用詞在<strong>金層</strong>套用 →
+            <a href="{{ url_for('pipeline_gold_page', dataset_id=selected_dataset_id) if selected_dataset_id else url_for('pipeline_gold_page') }}">金層辭典與發行狀態</a>
+          </p>
+        </div>
+      </section>
+
+      <section class="card shadow-sm mb-4">
+        <div class="card-header py-2"><strong>Bronze 隔離區預覽（quarantine）</strong></div>
+        <div class="card-body">
+          <p class="small text-muted mb-2">
+            路徑：<code>{{ bronze_quarantine_path }}</code> · 列級 <code>ocr_status</code> 非 ok 的資料（仍可稽核，不進 Silver）。
+          </p>
+          {% if quarantine_error %}
+            <div class="alert alert-warning py-2 small mb-0">讀取失敗：{{ quarantine_error }}</div>
+          {% elif quarantine_rows and quarantine_rows|length > 0 %}
+            <div class="table-scroll border rounded">
+              <table class="table table-sm table-striped mb-0 align-middle">
+                <thead class="table-light sticky-top">
+                  <tr>
+                    {% for k in quarantine_rows[0].keys() %}
+                      <th class="small">{{ k }}</th>
+                    {% endfor %}
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for row in quarantine_rows %}
+                    <tr>
+                      {% for k, v in row.items() %}
+                        <td class="small text-break">
+                          {% if v is none %}-{% elif k == 'extracted_text' %}{% set s = v | string %}{{ s[:200] }}{% if s|length > 200 %}…{% endif %}{% else %}{{ v }}{% endif %}
+                        </td>
+                      {% endfor %}
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          {% else %}
+            <p class="text-muted small mb-0">目前無隔離列（或尚未執行過含隔離的 Silver ETL）。</p>
+          {% endif %}
+        </div>
+      </section>
+
+      <section class="card shadow-sm">
+        <div class="card-header py-2"><strong>Silver 預覽（最多 {{ preview_limit }} 列）</strong></div>
+        <div class="card-body">
+          <p class="small text-muted mb-2">{{ silver_path }}</p>
+          {% if bronze_has_rows is not none %}
+            <p class="small mb-2">
+              銅層（同 dataset）：{% if bronze_has_rows %}有資料{% else %}<span class="text-warning">尚無列</span>{% endif %}
+            </p>
+          {% endif %}
+          {% if silver_error %}
+            <div class="alert alert-warning py-2 small mb-0">讀取失敗：{{ silver_error }}</div>
+          {% elif silver_rows and silver_rows|length > 0 %}
+            <div class="table-scroll border rounded">
+              <table class="table table-sm table-striped mb-0 align-middle">
+                <thead class="table-light sticky-top">
+                  <tr>
+                    {% for k in silver_rows[0].keys() %}
+                      <th class="small">{{ k }}</th>
+                    {% endfor %}
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for row in silver_rows %}
+                    <tr>
+                      {% for k, v in row.items() %}
+                        <td class="small text-break">
+                          {% if v is none %}-{% elif k in ['extracted_text', 'cleaned_text', 'tokens'] %}{% set s = v | string %}{{ s[:300] }}{% if s|length > 300 %}…{% endif %}{% else %}{{ v }}{% endif %}
+                        </td>
+                      {% endfor %}
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          {% else %}
+            <p class="text-muted small mb-0">無資料（請先跑銅層 OCR 再執行 Silver ETL）。</p>
+          {% endif %}
+        </div>
+      </section>
+    </div>
+
+    <script id="pipeline-silver-dataset-data" type="application/json">{{ (selected_dataset_id or '') | tojson }}</script>
+    <script id="pipeline-silver-initial-quality" type="application/json">{{ (latest_silver_quality or none) | tojson }}</script>
+    <script>
+      const PIPELINE_DATASET_ID = JSON.parse(
+        document.getElementById("pipeline-silver-dataset-data").textContent || '""'
+      );
+      const INITIAL_SILVER_QUALITY = JSON.parse(
+        document.getElementById("pipeline-silver-initial-quality").textContent || "null"
+      );
+
+      function adminHeadersJson() {
+        const tok = document.getElementById("admin_token").value.trim();
+        const headers = { "Content-Type": "application/json" };
+        if (tok) headers["X-Admin-Token"] = tok;
+        return headers;
+      }
+
+      function escHtml(s) {
+        return String(s ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function severityBadge(sev) {
+        if (sev === "hard") return '<span class="badge text-bg-danger">hard</span>';
+        return '<span class="badge text-bg-warning text-dark">warn</span>';
+      }
+
+      function renderSilverQuality(quality) {
+        const root = document.getElementById("silver-quality-panel-root");
+        const body = document.getElementById("silver-quality-body");
+        const badge = document.getElementById("silver-quality-badge");
+        const card = document.getElementById("silver-quality-card");
+        if (!root || !body || !badge || !card) return;
+
+        if (!quality || typeof quality !== "object") {
+          root.classList.add("d-none");
+          return;
+        }
+
+        root.classList.remove("d-none");
+        card.classList.remove("border-pass", "border-warn", "border-fail");
+
+        let html = "";
+        if (quality.skipped) {
+          badge.className = "badge text-bg-secondary";
+          badge.textContent = "略過";
+          card.classList.add("border-warn");
+          html =
+            '<p class="text-muted mb-0">品質檢查已略過：' +
+            escHtml(quality.reason || "—") +
+            "</p>";
+        } else {
+          const warnings = quality.warnings || [];
+          const hardFailures = quality.hard_failures || [];
+          const passed = !!quality.passed;
+
+          if (!passed) {
+            badge.className = "badge text-bg-danger";
+            badge.textContent = "未通過";
+            card.classList.add("border-fail");
+          } else if (warnings.length > 0) {
+            badge.className = "badge text-bg-warning text-dark";
+            badge.textContent = "通過（有警告）";
+            card.classList.add("border-warn");
+          } else {
+            badge.className = "badge text-bg-success";
+            badge.textContent = "通過";
+            card.classList.add("border-pass");
+          }
+
+          html +=
+            '<p class="mb-2"><span class="text-muted">轉換版本</span> <code>' +
+            escHtml(quality.transform_version || "—") +
+            '</code><span class="text-muted ms-2">檢查列數</span> <strong>' +
+            escHtml(quality.total_rows != null ? quality.total_rows : "—") +
+            "</strong></p>";
+
+          if (hardFailures.length > 0) {
+            html +=
+              '<div class="alert alert-danger py-2 mb-2"><strong>未通過（hard）</strong><ul class="mb-0 ps-3">';
+            hardFailures.forEach(function (msg) {
+              html += "<li>" + escHtml(msg) + "</li>";
+            });
+            html += "</ul></div>";
+          }
+          if (warnings.length > 0) {
+            html +=
+              '<div class="alert alert-warning py-2 mb-2"><strong>警告（warn）</strong><ul class="mb-0 ps-3">';
+            warnings.forEach(function (msg) {
+              html += "<li>" + escHtml(msg) + "</li>";
+            });
+            html += "</ul></div>";
+          }
+          if (passed && warnings.length === 0) {
+            html += '<div class="alert alert-success py-2 mb-2">所有 hard 檢查通過，目前無 warn。</div>';
+          } else if (passed) {
+            html += '<div class="alert alert-success py-2 mb-2">Hard 檢查通過；請留意上方 warn。</div>';
+          }
+
+          const checks = quality.checks || [];
+          if (checks.length > 0) {
+            html +=
+              '<details class="mt-2"><summary class="text-muted" style="cursor:pointer">展開各項檢查明細（' +
+              checks.length +
+              ' 項）</summary><div class="table-responsive border rounded mt-2"><table class="table table-sm table-striped mb-0"><thead class="table-light"><tr><th>項目</th><th>嚴重度</th><th>結果</th><th>說明</th></tr></thead><tbody>';
+            checks.forEach(function (c) {
+              const rowClass =
+                !c.passed && c.severity === "hard"
+                  ? "table-danger"
+                  : !c.passed
+                    ? "table-warning"
+                    : "";
+              html +=
+                '<tr class="' +
+                rowClass +
+                '"><td><code>' +
+                escHtml(c.name) +
+                "</code></td><td>" +
+                severityBadge(c.severity) +
+                "</td><td>" +
+                (c.passed
+                  ? '<span class="text-success">pass</span>'
+                  : '<span class="text-danger">fail</span>') +
+                "</td><td class=\"text-break\">" +
+                escHtml(c.message) +
+                "</td></tr>";
+            });
+            html += "</tbody></table></div></details>";
+          }
+        }
+
+        body.innerHTML = html;
+        root.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+
+      if (INITIAL_SILVER_QUALITY) {
+        renderSilverQuality(INITIAL_SILVER_QUALITY);
+      }
+
+      document.getElementById("btn-run-silver").addEventListener("click", async function () {
+        const note = document.getElementById("silver-etl-note");
+        const datasetId = PIPELINE_DATASET_ID;
+        if (!datasetId) {
+          note.className = "small text-danger mt-2 mb-0";
+          note.textContent = "請先在上方導覽選擇 dataset_id。";
+          return;
+        }
+        note.className = "small text-muted mt-2 mb-0";
+        note.textContent = "Silver ETL 執行中（Bronze 隔離 → 銀層品質閘門）…";
+        try {
+          const res = await fetch("/delta/silver/ocr/run", {
+            method: "POST",
+            headers: adminHeadersJson(),
+            body: JSON.stringify({ dataset_id: datasetId, dry_run: false }),
+          });
+          const txt = await res.text();
+          let data = {};
+          try {
+            data = JSON.parse(txt);
+          } catch (_) {}
+
+          const quality = data.silver_quality || null;
+          const bq = data.bronze_quarantine || null;
+          if (quality) renderSilverQuality(quality);
+
+          if (!res.ok) {
+            note.className = "small text-danger mt-2 mb-0";
+            const errMsg = (data && data.error) || txt || res.statusText;
+            if (res.status === 422) {
+              if (data.status === "bronze_quarantine_failed") {
+                note.textContent =
+                  "Bronze 硬熔斷（隔離占比達紅線，未進 Silver）：" + errMsg;
+              } else {
+                note.textContent =
+                  "Silver ETL 已寫入，但品質閘門未通過（見上方紅色面板）：" + errMsg;
+              }
+            } else {
+              note.textContent = "Silver ETL 失敗：" + errMsg;
+            }
+            return;
+          }
+
+          const rows =
+            data.updated_rows !== undefined && data.updated_rows !== null ? data.updated_rows : "—";
+          const warnCount = quality && quality.warnings ? quality.warnings.length : 0;
+          const mergeNote = data.merge_note || "";
+          const softMelt = data.status === "warning" || (bq && bq.melt_action === "soft");
+          if (softMelt) {
+            note.className = "small text-warning mt-2 mb-0 fw-semibold";
+            note.textContent =
+              (data.warning || bq.message || "Bronze 軟熔斷：隔離占比過高，不可核准發行版。") +
+              " updated_rows=" +
+              rows +
+              "。請檢查 quarantine 後再跑 Gold；核准發行版已暫時封鎖。";
+          } else if (rows === 0 || rows === "0") {
+            note.className = "small text-warning mt-2 mb-0";
+            note.textContent =
+              mergeNote ||
+              "Silver ETL 未寫入任何列（可能與現有資料完全一致）。請查看品質面板；若剛升級轉換版本，請重建容器後再跑一次。";
+          } else if (warnCount > 0) {
+            note.className = "small text-warning mt-2 mb-0 fw-semibold";
+            note.textContent =
+              "Silver ETL 完成（updated_rows=" +
+              rows +
+              "），但有 " +
+              warnCount +
+              " 項警告，請查看品質面板後再跑 Gold。";
+          } else {
+            note.className = "small text-success mt-2 mb-0";
+            note.textContent =
+              "Silver ETL 成功：updated_rows=" +
+              rows +
+              "，品質閘門通過。正在重新整理預覽…";
+            setTimeout(function () {
+              window.location.reload();
+            }, 600);
+          }
+        } catch (err) {
+          note.className = "small text-danger mt-2 mb-0";
+          note.textContent = "Silver ETL 失敗：" + String(err);
+        }
+      });
+    </script>
+  </body>
+</html>

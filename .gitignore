@@ -1,0 +1,86 @@
+# Virtual environments
+.venv/
+.venv_lock/
+venv/
+env/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg
+*.egg-info/
+.eggs/
+dist/
+build/
+
+# Testing / typing / lint caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.tox/
+.nox/
+
+# Environment & secrets (keep example)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
+secrets.json
+
+# Local git commit message drafts（git commit -F ...）
+commitmsg*.txt
+
+# 本機文件（不推 pulish；Private master 若要追蹤 docs/ 請改回或 git add -f docs/）
+docs/
+
+# 執行期／本機資料
+var/
+logs/
+*.log
+
+# Docker 本機覆寫（勿覆蓋 repo 內正式 compose）
+docker-compose.override.yml
+docker-compose.override.yaml
+
+# pulish 不公開（Private master 追蹤 Docker 請 git add -f）
+Dockerfile
+Dockerfile - ubuntu
+docker-compose.yml
+docker-compose - ubuntu.yml
+docker-compose(new_minio).yml
+.dockerignore
+requirements-lock.txt
+requirements.lock
+
+# IDE / editor
+.idea/
+.vscode/
+.cursor/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Jupyter (if used alongside)
+.ipynb_checkpoints/
+
+# Spark / Hadoop local junk (if any)
+metastore_db/
+derby.log
+spark-warehouse/
+
+# Local scratch
+*.bak
+*.tmp

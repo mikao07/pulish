@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Gold NLP A/B 測試</title>
+    <link
+      href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
+      rel="stylesheet"
+    />
+    <style>
+      .nlp-cell {
+        font-size: 0.82rem;
+        word-break: break-word;
+      }
+      .topic-badge {
+        font-size: 0.72rem;
+        margin-right: 0.25rem;
+        margin-bottom: 0.25rem;
+      }
+      .side-label-a {
+        color: #0d6efd;
+      }
+      .side-label-b {
+        color: #6f42c1;
+      }
+      tr.row-changed {
+        background-color: #fff8e6;
+      }
+      .text-preview {
+        font-size: 0.75rem;
+        color: #6c757d;
+        max-height: 3.6em;
+        overflow: hidden;
+      }
+    </style>
+  </head>
+  <body class="bg-light">
+    <div class="container py-4" style="max-width: 1280px">
+      {% include 'includes/pipeline_nav.html' %}
+
+      <h1 class="h4 mb-2">Gold NLP A/B 測試</h1>
+      <p class="text-muted small mb-3">
+        自 <code>{{ silver_table_path }}</code> 讀取 <strong>前 {{ sample_size_default }} 筆</strong> Silver
+        <code>tokens</code>，在 driver 端 replay 痛點漏斗（詞表 + fuzzy），<strong>不寫入正式 Gold Delta</strong>。結果存
+        <code>{{ results_path }}</code>。規則版：<code>{{ topic_rule_version }}</code>。
+      </p>
+
+      <div class="card shadow-sm mb-4">
+        <div class="card-body">
+          <div class="row g-3">
+            <div class="col-md-6">
+              <div class="border rounded p-3 h-100">
+                <div class="fw-semibold small side-label-a mb-2">Config A（基準）</div>
+                <div class="row g-2">
+                  <div class="col-6">
+                    <label class="form-label small mb-1">詞表版</label>
+                    <select class="form-select form-select-sm" id="lexicon-a">
+                      {% for v in lexicon_options %}
+                        <option value="{{ v }}" {% if v == default_config_a.lexicon_version %}selected{% endif %}>{{ v }}</option>
+                      {% endfor %}
+                    </select>
+                  </div>
+                  <div class="col-6">
+                    <label class="form-label small mb-1">Fuzzy 門檻</label>
+                    <input class="form-control form-control-sm" type="number" id="fuzzy-min-a" min="0.5" max="1" step="0.01" value="{{ default_config_a.fuzzy_min_ratio }}" />
+                  </div>
+                  <div class="col-12">
+                    <div class="form-check">
+                      <input class="form-check-input" type="checkbox" id="fuzzy-enabled-a" {% if default_config_a.fuzzy_enabled %}checked{% endif %} />
+                      <label class="form-check-label small" for="fuzzy-enabled-a">啟用模糊匹配</label>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="col-md-6">
+              <div class="border rounded p-3 h-100" style="border-color: #6f42c1 !important">
+                <div class="fw-semibold small side-label-b mb-2">Config B（對照）</div>
+                <div class="row g-2">
+                  <div class="col-6">
+                    <label class="form-label small mb-1">詞表版</label>
+                    <select class="form-select form-select-sm" id="lexicon-b">
+                      {% for v in lexicon_options %}
+                        <option value="{{ v }}" {% if v == default_config_b.lexicon_version %}selected{% endif %}>{{ v }}</option>
+                      {% endfor %}
+                    </select>
+                  </div>
+                  <div class="col-6">
+                    <label class="form-label small mb-1">Fuzzy 門檻</label>
+                    <input class="form-control form-control-sm" type="number" id="fuzzy-min-b" min="0.5" max="1" step="0.01" value="{{ default_config_b.fuzzy_min_ratio }}" />
+                  </div>
+                  <div class="col-12">
+                    <div class="form-check">
+                      <input class="form-check-input" type="checkbox" id="fuzzy-enabled-b" {% if default_config_b.fuzzy_enabled %}checked{% endif %} />
+                      <label class="form-check-label small" for="fuzzy-enabled-b">啟用模糊匹配</label>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="row g-3 align-items-end mt-2">
+            <div class="col-6 col-md-2">
+              <label class="form-label small mb-1">樣本數</label>
+              <input
+                class="form-control form-control-sm"
+                type="number"
+                id="sample-size"
+                min="1"
+                max="{{ sample_size_max }}"
+                value="{{ sample_size_default }}"
+              />
+            </div>
+            <div class="col-12 col-md-4">
+              <label class="form-label small mb-1">管理 Token（可選）</label>
+              <input class="form-control form-control-sm" type="password" id="admin-token" placeholder="ADMIN_TOKEN" />
+            </div>
+            <div class="col-12 col-md-3 d-grid">
+              <button type="button" class="btn btn-primary btn-sm" id="btn-run-ab">執行 A/B</button>
+            </div>
+          </div>
+          <p class="small text-muted mb-0 mt-2" id="run-note">
+            {% if not selected_dataset_id %}請先在上方選擇 dataset_id。{% elif sample_error %}樣本預覽失敗：{{ sample_error }}{% else %}就緒（Silver 樣本約 {{ sample_rows | length }} 筆可 replay）。{% endif %}
+          </p>
+        </div>
+      </div>
+
+      <div id="summary-panel" class="{% if not latest_result %}d-none{% endif %}">
+        <div class="row g-3 mb-3">
+          <div class="col-md-4">
+            <div class="card border-primary h-100">
+              <div class="card-header py-2 small fw-semibold side-label-a">A 摘要</div>
+              <div class="card-body small" id="summary-a"></div>
+            </div>
+          </div>
+          <div class="col-md-4">
+            <div class="card h-100" style="border-color: #6f42c1 !important">
+              <div class="card-header py-2 small fw-semibold side-label-b">B 摘要</div>
+              <div class="card-body small" id="summary-b"></div>
+            </div>
+          </div>
+          <div class="col-md-4">
+            <div class="card border-warning h-100">
+              <div class="card-header py-2 small fw-semibold">差異</div>
+              <div class="card-body small" id="summary-diff"></div>
+            </div>
+          </div>
+        </div>
+        <div class="card shadow-sm mb-4">
+          <div class="card-header py-2 small fw-semibold">Topic 筆數變化（|Δ| 大→小）</div>
+          <div class="card-body small p-0">
+            <div class="table-responsive">
+              <table class="table table-sm mb-0">
+                <thead class="table-light">
+                  <tr>
+                    <th>Topic</th>
+                    <th>A</th>
+                    <th>B</th>
+                    <th>Δ</th>
+                  </tr>
+                </thead>
+                <tbody id="topic-delta-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <h2 class="h6 mb-0">逐筆對照（黃底 = 分類有變）</h2>
+        <button type="button" class="btn btn-outline-danger btn-sm" id="btn-clear-test">清除 test 結果</button>
+      </div>
+
+      <div class="card shadow-sm mb-3">
+        <div class="card-body p-0">
+          <div class="table-responsive">
+            <table class="table table-sm table-bordered mb-0 align-middle">
+              <thead class="table-light">
+                <tr>
+                  <th style="width: 12%">檔案</th>
+                  <th style="width: 18%">原文預覽</th>
+                  <th style="width: 35%"><span class="side-label-a">A 痛點</span></th>
+                  <th style="width: 35%"><span class="side-label-b">B 痛點</span></th>
+                </tr>
+              </thead>
+              <tbody id="ab-tbody">
+                {% if latest_result and latest_result.rows %}
+                  {% for row in latest_result.rows %}
+                    <tr class="{% if row.changed %}row-changed{% endif %}">
+                      <td class="small text-break">{{ row.short_name or row.image_path }}</td>
+                      <td><div class="text-preview">{{ row.text_preview }}</div></td>
+                      <td class="nlp-cell">
+                        {% for t in row.a.pain_topics %}<span class="badge text-bg-danger topic-badge">{{ t }}</span>{% endfor %}
+                        {% if not row.a.pain_topics %}<span class="text-muted">—</span>{% endif %}
+                        <div class="text-muted mt-1">{{ row.a.sentiment }}</div>
+                      </td>
+                      <td class="nlp-cell">
+                        {% for t in row.b.pain_topics %}<span class="badge text-bg-danger topic-badge">{{ t }}</span>{% endfor %}
+                        {% if not row.b.pain_topics %}<span class="text-muted">—</span>{% endif %}
+                        <div class="text-muted mt-1">{{ row.b.sentiment }}</div>
+                      </td>
+                    </tr>
+                  {% endfor %}
+                {% else %}
+                  <tr id="ab-empty-row">
+                    <td colspan="4" class="text-center text-muted small py-4">尚無結果；選擇 dataset 後按「執行 A/B」。</td>
+                  </tr>
+                {% endif %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script id="gold-nlp-dataset" type="application/json">{{ (selected_dataset_id or '') | tojson }}</script>
+    <script id="gold-nlp-initial" type="application/json">{{ (latest_result or none) | tojson }}</script>
+    <script>
+      const DATASET_ID = JSON.parse(document.getElementById("gold-nlp-dataset").textContent || '""');
+      let latestResult = JSON.parse(document.getElementById("gold-nlp-initial").textContent || "null");
+
+      function adminHeadersJson() {
+        const h = { "Content-Type": "application/json" };
+        const t = document.getElementById("admin-token").value.trim();
+        if (t) h["X-Admin-Token"] = t;
+        return h;
+      }
+
+      function esc(s) {
+        return String(s)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;");
+      }
+
+      function renderTopics(side) {
+        const topics = side.pain_topics || [];
+        if (!topics.length) return '<span class="text-muted">—</span>';
+        return topics.map((t) => `<span class="badge text-bg-danger topic-badge">${esc(t)}</span>`).join("");
+      }
+
+      function renderSummary(result) {
+        const panel = document.getElementById("summary-panel");
+        if (!result || !result.summary) {
+          panel.classList.add("d-none");
+          return;
+        }
+        panel.classList.remove("d-none");
+        const sa = result.summary.a;
+        const sb = result.summary.b;
+        const diff = result.summary.diff || {};
+        document.getElementById("summary-a").textContent =
+          `痛點命中 ${sa.pain_hit_rows}/${sa.rows}（${(sa.pain_hit_rate * 100).toFixed(1)}%）· topic 種類 ${Object.keys(sa.topic_counts || {}).length}`;
+        document.getElementById("summary-b").textContent =
+          `痛點命中 ${sb.pain_hit_rows}/${sb.rows}（${(sb.pain_hit_rate * 100).toFixed(1)}%）· topic 種類 ${Object.keys(sb.topic_counts || {}).length}`;
+        document.getElementById("summary-diff").textContent =
+          `分類變更 ${diff.classification_changed_rows || 0} 筆 · 新增痛點 ${diff.gained_pain_rows || 0} · 消失痛點 ${diff.lost_pain_rows || 0}`;
+
+        const deltas = result.summary.topic_count_delta || [];
+        const dtbody = document.getElementById("topic-delta-tbody");
+        if (!deltas.length) {
+          dtbody.innerHTML = '<tr><td colspan="4" class="text-muted text-center py-2">Topic 筆數無變化</td></tr>';
+        } else {
+          dtbody.innerHTML = deltas
+            .map(
+              (d) =>
+                `<tr><td>${esc(d.topic)}</td><td>${d.a}</td><td>${d.b}</td><td>${d.delta > 0 ? "+" : ""}${d.delta}</td></tr>`
+            )
+            .join("");
+        }
+      }
+
+      function renderRows(result) {
+        const tbody = document.getElementById("ab-tbody");
+        if (!result || !result.rows || !result.rows.length) {
+          tbody.innerHTML =
+            '<tr><td colspan="4" class="text-center text-muted small py-4">無樣本或 Silver tokens 為空。</td></tr>';
+          return;
+        }
+        tbody.innerHTML = result.rows
+          .map((row) => {
+            const cls = row.changed ? "row-changed" : "";
+            return `<tr class="${cls}">
+              <td class="small text-break">${esc(row.short_name || row.image_path)}</td>
+              <td><div class="text-preview">${esc(row.text_preview || "")}</div></td>
+              <td class="nlp-cell">${renderTopics(row.a)}<div class="text-muted mt-1">${esc(row.a.sentiment || "")}</div></td>
+              <td class="nlp-cell">${renderTopics(row.b)}<div class="text-muted mt-1">${esc(row.b.sentiment || "")}</div></td>
+            </tr>`;
+          })
+          .join("");
+      }
+
+      function sidePayload(prefix) {
+        const lex = document.getElementById(`lexicon-${prefix}`).value;
+        const fuzzyMin = parseFloat(document.getElementById(`fuzzy-min-${prefix}`).value);
+        const fuzzyEnabled = document.getElementById(`fuzzy-enabled-${prefix}`).checked;
+        return {
+          [`lexicon_version_${prefix}`]: lex,
+          [`fuzzy_enabled_${prefix}`]: fuzzyEnabled,
+          [`fuzzy_min_ratio_${prefix}`]: fuzzyMin,
+        };
+      }
+
+      document.getElementById("btn-run-ab").addEventListener("click", async function () {
+        const note = document.getElementById("run-note");
+        if (!DATASET_ID) {
+          note.className = "small text-danger mt-2 mb-0";
+          note.textContent = "請先在上方導覽選擇 dataset_id。";
+          return;
+        }
+        const sampleSize = parseInt(document.getElementById("sample-size").value, 10) || 50;
+        note.className = "small text-muted mt-2 mb-0";
+        note.textContent = "A/B 執行中（Silver tokens replay，通常數秒內完成）…";
+        try {
+          const body = {
+            dataset_id: DATASET_ID,
+            sample_size: sampleSize,
+            ...sidePayload("a"),
+            ...sidePayload("b"),
+          };
+          const res = await fetch("/api/test/gold-nlp/run", {
+            method: "POST",
+            headers: adminHeadersJson(),
+            body: JSON.stringify(body),
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            note.className = "small text-danger mt-2 mb-0";
+            note.textContent = "失敗：" + (data.error || res.statusText);
+            return;
+          }
+          latestResult = data;
+          renderSummary(data);
+          renderRows(data);
+          note.className = "small text-success mt-2 mb-0";
+          note.textContent =
+            `完成：${data.sample_size_actual} 筆 · ${data.duration_ms} ms · 已存 ${data.results_path || ""}`;
+        } catch (err) {
+          note.className = "small text-danger mt-2 mb-0";
+          note.textContent = "失敗：" + String(err);
+        }
+      });
+
+      document.getElementById("btn-clear-test").addEventListener("click", async function () {
+        if (!DATASET_ID) return;
+        if (!confirm("刪除 test 路徑下此 dataset 的 Gold NLP A/B 結果 JSON？")) return;
+        const note = document.getElementById("run-note");
+        try {
+          const res = await fetch(
+            "/api/test/gold-nlp/results?dataset_id=" + encodeURIComponent(DATASET_ID),
+            { method: "DELETE", headers: adminHeadersJson() }
+          );
+          const data = await res.json();
+          if (!res.ok) {
+            note.className = "small text-danger mt-2 mb-0";
+            note.textContent = "清除失敗：" + (data.error || res.statusText);
+            return;
+          }
+          note.className = "small text-warning mt-2 mb-0";
+          note.textContent = `已刪除 ${data.deleted_objects || 0} 個物件（${data.prefix || ""}）`;
+        } catch (err) {
+          note.className = "small text-danger mt-2 mb-0";
+          note.textContent = "清除失敗：" + String(err);
+        }
+      });
+
+      if (latestResult) {
+        renderSummary(latestResult);
+      }
+    </script>
+  </body>
+</html>

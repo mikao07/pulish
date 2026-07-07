@@ -1,0 +1,663 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>OCR數據分析系統 - Dashboard</title>
+    <link
+      href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
+      rel="stylesheet"
+    />
+  </head>
+  <body class="bg-light">
+    <div class="container py-4">
+      <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+        <h1 class="h3 mb-0">系統監控與資料湖預覽</h1>
+        <div class="d-flex flex-wrap gap-2">
+          <a class="btn btn-outline-primary btn-sm" href="{{ url_for('pipeline_bronze_page', dataset_id=selected_dataset_id) if selected_dataset_id else url_for('pipeline_bronze_page') }}"
+            >資料管線（銅／銀／金）</a
+          >
+          <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('layers_preview_page', dataset_id=selected_dataset_id) if selected_dataset_id else url_for('layers_preview_page') }}"
+            >資料層除錯</a
+          >
+        </div>
+      </div>
+      <form method="get" class="card shadow-sm mb-4">
+        <div class="card-body py-3">
+          <div class="row g-2 align-items-end">
+            <div class="col-12 col-md-4">
+              <label class="form-label mb-1">dataset_id（圖表分類）</label>
+              <select class="form-select form-select-sm" name="dataset_id">
+                <option value="" {% if not selected_dataset_id %}selected{% endif %}>全部資料（不篩選）</option>
+                {% for ds in dataset_options %}
+                  <option value="{{ ds }}" {% if selected_dataset_id == ds %}selected{% endif %}>{{ ds }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-12 col-md-4">
+              <label class="form-label mb-1">痛點快照顯示</label>
+              <div class="d-flex flex-wrap gap-3 pt-1">
+                <div class="form-check form-check-inline mb-0">
+                  <input
+                    class="form-check-input"
+                    type="radio"
+                    name="snapshot_mode"
+                    id="snapshot-mode-release"
+                    value="release"
+                    {% if snapshot_mode != "preview" %}checked{% endif %}
+                  />
+                  <label class="form-check-label small" for="snapshot-mode-release">正式版（預設）</label>
+                </div>
+                <div class="form-check form-check-inline mb-0">
+                  <input
+                    class="form-check-input"
+                    type="radio"
+                    name="snapshot_mode"
+                    id="snapshot-mode-preview"
+                    value="preview"
+                    {% if snapshot_mode == "preview" %}checked{% endif %}
+                  />
+                  <label class="form-check-label small" for="snapshot-mode-preview">試看版</label>
+                </div>
+              </div>
+            </div>
+            <div class="col-12 col-md-5">
+              <label class="form-label mb-1">不同時間的痛點對照（可複選，Ctrl/Command + 點選）</label>
+              <select class="form-select form-select-sm" name="topic_snapshot" multiple size="3">
+                {% for snap in topic_snapshot_options %}
+                  <option value="{{ snap }}" {% if snap in selected_topic_snapshots %}selected{% endif %}>{{ snap | display_time }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-12 col-md-3 d-grid">
+              <button type="submit" class="btn btn-sm btn-primary">切換圖表</button>
+            </div>
+          </div>
+          <div class="small text-muted mt-2">
+            目前篩選：{% if selected_dataset_id %}<code>{{ selected_dataset_id }}</code>{% else %}全部{% endif %}
+            · 顯示模式：
+            {% if snapshot_mode == "preview" %}
+              <span class="badge text-bg-warning">試看版</span>
+              {% if latest_snapshot_at %}<span class="text-muted">分析時間 {{ latest_snapshot_at | display_time }}</span>{% endif %}
+            {% else %}
+              <span class="badge text-bg-success">正式版</span>
+              {% if release_context and release_context.approved_snapshot_at %}
+                <span class="text-muted">{{ release_filter_summary }}</span>
+              {% else %}
+                <span class="text-warning">尚未建立正式版</span>
+              {% endif %}
+            {% endif %}
+            {% if selected_topic_snapshots and selected_topic_snapshots|length > 0 %}
+              · 已選 {{ selected_topic_snapshots|length }} 個時間點
+            {% endif %}
+          </div>
+        </div>
+      </form>
+
+      <div class="card shadow-sm mb-4 border-start border-4 border-warning">
+        <div class="card-body py-3">
+          <h2 class="h6 mb-2">刪除痛點快照（Delta 刪列）</h2>
+          <p class="small text-muted mb-3">
+            刪除<strong>一個</strong> <code>snapshot_at</code> 批次（該 dataset 下該時間點的主題列）。需後端已設定之
+            <code>X-Admin-Token</code>。請勿在 MinIO 手動刪 parquet。
+          </p>
+          {% if selected_dataset_id %}
+            <div class="row g-2 align-items-end">
+              <div class="col-12 col-md-3">
+                <label class="form-label mb-1 small" for="topic-snap-del-token">管理 Token</label>
+                <input
+                  type="password"
+                  class="form-control form-control-sm"
+                  id="topic-snap-del-token"
+                  autocomplete="off"
+                  placeholder="與 ADMIN_TOKEN 相同"
+                />
+              </div>
+              <div class="col-12 col-md-5">
+                <label class="form-label mb-1 small" for="topic-snap-del-select">要刪除的快照時間（snapshot_at）</label>
+                <select class="form-select form-select-sm" id="topic-snap-del-select" {% if not topic_snapshot_options %}disabled{% endif %}>
+                  <option value="">— 請選擇 —</option>
+                  {% for snap in topic_snapshot_options %}
+                    <option value="{{ snap }}">{{ snap | display_time }}</option>
+                  {% endfor %}
+                </select>
+                {% if not topic_snapshot_options %}
+                  <div class="form-text">此 dataset 尚無快照，無法刪除。</div>
+                {% endif %}
+              </div>
+              <div class="col-12 col-md-4 d-flex flex-wrap gap-2 align-items-center">
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="topic-snap-del-btn-dry" {% if not topic_snapshot_options %}disabled{% endif %}>
+                  試算（dry run）
+                </button>
+                <button type="button" class="btn btn-sm btn-danger" id="topic-snap-del-btn-go" {% if not topic_snapshot_options %}disabled{% endif %}>
+                  確認刪除
+                </button>
+              </div>
+            </div>
+            <p class="small text-secondary mb-0 mt-2">
+              套用 dataset：<code id="topic-snap-del-dataset">{{ selected_dataset_id }}</code>（與上方篩選相同）
+            </p>
+            <pre
+              class="small bg-white border rounded p-2 mt-2 mb-0 d-none text-break"
+              id="topic-snap-del-result"
+              style="max-height: 200px; overflow: auto"
+            ></pre>
+          {% else %}
+            <p class="small text-warning mb-0">
+              請先在上方選擇 <strong>dataset_id</strong>（勿選「全部資料」）並按「切換圖表」，此區會列出可刪除的快照時間。
+            </p>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="row g-3 mb-4">
+        <div class="col-12 col-md-6">
+          <div class="card shadow-sm h-100">
+            <div class="card-body">
+              <div class="text-secondary small mb-1">CPU 使用率</div>
+              <div class="display-6 mb-0">
+                {% if cpu_percent is not none %}
+                  {{ '%.2f'|format(cpu_percent) }}%
+                {% else %}
+                  -
+                {% endif %}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="col-12 col-md-6">
+          <div class="card shadow-sm h-100">
+            <div class="card-body">
+              <div class="text-secondary small mb-1">記憶體使用率</div>
+              <div class="display-6 mb-0">
+                {% if memory_percent is not none %}
+                  {{ '%.2f'|format(memory_percent) }}%
+                {% else %}
+                  -
+                {% endif %}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card shadow-sm mt-4">
+        <div class="card-body">
+          <div class="d-flex align-items-center justify-content-between mb-2 flex-wrap gap-2">
+            <h2 class="h5 mb-0">痛點候選詞 TF-IDF（Phase A）</h2>
+            <span class="text-secondary small text-break">路徑：{{ tfidf_table_path }}</span>
+          </div>
+          <p class="small text-muted mb-3">
+            依<strong>區分力</strong>排序；<code>total_tf</code> 即詞彙出現次數。只在少數評論中突出的詞，較像痛點信號。
+            隨金層 ETL 一併寫入；亦可 <code>GET /api/gold/tfidf-keywords</code> 查詢。
+            重建請用 <code>POST /delta/gold/run</code>（建議設定 <code>ADMIN_TOKEN</code>）。
+          </p>
+          {% if tfidf_error %}
+            <div class="alert alert-warning py-2 small mb-2">無法讀取 TF-IDF：{{ tfidf_error }}</div>
+          {% endif %}
+          {% if tfidf_rows and tfidf_rows|length > 0 %}
+            <div class="position-relative mb-4 mx-n1 px-1" style="height: 420px; max-height: 60vh;">
+              <canvas id="tfidfChart" aria-label="TF-IDF 痛點候選詞"></canvas>
+            </div>
+            <div class="table-responsive">
+              <table class="table table-striped table-hover table-sm align-middle">
+                <thead class="table-light">
+                  <tr>
+                    <th scope="col">keyword</th>
+                    <th scope="col">tfidf_score</th>
+                    <th scope="col">total_tf</th>
+                    <th scope="col">doc_frequency</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for row in tfidf_rows %}
+                    <tr>
+                      <td>{{ row.get("keyword") }}</td>
+                      <td>{{ "%.4f"|format(row.get("tfidf_score")|float) if row.get("tfidf_score") is not none else "-" }}</td>
+                      <td>{{ row.get("total_tf") }}</td>
+                      <td>{{ row.get("doc_frequency") }}</td>
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          {% elif not tfidf_error %}
+            <div class="text-muted">尚無 TF-IDF 資料（請先跑金層 ETL，且銀層需有 tokens）。</div>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="card shadow-sm mt-4">
+        <div class="card-body">
+          <div class="d-flex align-items-center justify-content-between mb-2 flex-wrap gap-2">
+            <h2 class="h5 mb-0">片語候選 PMI（Phase B）</h2>
+            <span class="text-secondary small text-break">路徑：{{ phrase_table_path }}</span>
+          </div>
+          <p class="small text-muted mb-3">
+            從銀層 <code>tokens</code> 相鄰二元組計算 PMI，找出應視為<strong>一整個片語</strong>的候選（如「珍珠 奶茶」）。
+            查詢：<code>GET /api/gold/phrase-candidates</code>。
+          </p>
+          {% if phrase_error %}
+            <div class="alert alert-warning py-2 small mb-2">無法讀取片語候選：{{ phrase_error }}</div>
+          {% endif %}
+          {% if phrase_rows and phrase_rows|length > 0 %}
+            <div class="position-relative mb-4 mx-n1 px-1" style="height: 420px; max-height: 60vh;">
+              <canvas id="phrasePmiChart" aria-label="PMI 片語候選"></canvas>
+            </div>
+            <div class="table-responsive">
+              <table class="table table-striped table-hover table-sm align-middle">
+                <thead class="table-light">
+                  <tr>
+                    <th scope="col">phrase</th>
+                    <th scope="col">pmi_score</th>
+                    <th scope="col">bigram_count</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for row in phrase_rows %}
+                    <tr>
+                      <td>{{ row.get("phrase") }}</td>
+                      <td>{{ "%.4f"|format(row.get("pmi_score")|float) if row.get("pmi_score") is not none else "-" }}</td>
+                      <td>{{ row.get("bigram_count") }}</td>
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          {% elif not phrase_error %}
+            <div class="text-muted">尚無 PMI 片語資料（需銀層 tokens 至少 2 個詞）。</div>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="card shadow-sm mt-4">
+        <div class="card-body">
+          <div class="d-flex align-items-center justify-content-between mb-2 flex-wrap gap-2">
+            <h2 class="h5 mb-0">痛點主題分類（topic / frequency）</h2>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+              {% if snapshot_mode == "preview" %}
+                <span class="badge text-bg-warning">試看版</span>
+              {% else %}
+                <span class="badge text-bg-success">正式版</span>
+                {% if release_card_subtitle %}
+                  <span class="text-secondary small">{{ release_card_subtitle }}</span>
+                {% endif %}
+              {% endif %}
+              <span class="text-secondary small">
+                來源：Gold topic 快照表 <code>{{ topic_snapshot_path }}</code>
+              </span>
+            </div>
+          </div>
+          {% if topic_hint %}
+            <div class="alert {% if snapshot_mode == 'preview' %}alert-info{% elif topic_rows and topic_rows|length > 0 %}alert-success{% else %}alert-warning{% endif %} py-2 small mb-2">{{ topic_hint }}</div>
+          {% endif %}
+          {% if corpus_coverage %}
+            <div class="alert alert-secondary py-2 small mb-2">
+              <strong>資料涵蓋範圍</strong>（MinIO 原圖 vs 已分析）：
+              {% if corpus_coverage.error %}
+                <span class="text-warning">無法讀取：{{ corpus_coverage.error }}</span>
+              {% else %}
+                <code>{{ corpus_coverage.coverage_label }}</code>
+                <span class="text-muted">
+                  （上傳 {{ corpus_coverage.raw_image_count }} 張，已分析 {{ corpus_coverage.analyzed_image_count }} 張）
+                </span>
+              {% endif %}
+            </div>
+          {% elif selected_dataset_id %}
+            <div class="alert alert-secondary py-2 small mb-2 text-muted">母體完整度：讀取中或尚無資料。</div>
+          {% endif %}
+
+          {% if topic_rows and topic_rows|length > 0 %}
+            <h3 class="h6 text-secondary mb-2">痛點主題分析（長條圖）</h3>
+            <div
+              class="position-relative mb-4 mx-n1 px-1"
+              style="height: 360px; max-height: 60vh;"
+            >
+              <canvas id="topicFreqChart" aria-label="痛點主題分類長條圖"></canvas>
+            </div>
+
+            <h3 class="h6 text-secondary mb-2">資料表</h3>
+            <div class="table-responsive">
+              <table class="table table-striped table-hover table-sm align-middle">
+                <thead class="table-light">
+                  <tr>
+                    <th scope="col">topic</th>
+                    <th scope="col">frequency</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for row in topic_rows %}
+                    <tr>
+                      <td>{{ row.get("topic") }}</td>
+                      <td>{{ row.get("frequency") }}</td>
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+            {% if topic_compare_rows and topic_compare_rows|length > 0 %}
+              <hr />
+              <h3 class="h6 text-secondary mb-2">快照對照（{{ topic_compare_rows|length }} 筆）</h3>
+              <div
+                class="position-relative mb-3 mx-n1 px-1"
+                style="height: 360px; max-height: 60vh;"
+              >
+                <canvas id="topicCompareChart" aria-label="痛點快照對照圖"></canvas>
+              </div>
+              <div class="table-responsive">
+                <table class="table table-striped table-hover table-sm align-middle">
+                  <thead class="table-light">
+                    <tr>
+                      <th scope="col">分析時間</th>
+                      <th scope="col">topic</th>
+                      <th scope="col">frequency</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {% for row in topic_compare_rows %}
+                      <tr>
+                        <td class="small text-nowrap">{{ row.get("snapshot_at") | display_time }}</td>
+                        <td>{{ row.get("topic") }}</td>
+                        <td>{{ row.get("frequency") }}</td>
+                      </tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+            {% endif %}
+          {% else %}
+            <div class="text-muted">
+              {% if snapshot_mode == "preview" %}
+                目前沒有可顯示的試看資料。請先對此資料集執行一次金層分析。
+              {% else %}
+                尚無正式版痛點資料。請先完成金層分析並核准正式版，或暫時切換「試看版」調參。
+              {% endif %}
+            </div>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+
+    {% if tfidf_rows and tfidf_rows|length > 0 or phrase_rows and phrase_rows|length > 0 or topic_rows and topic_rows|length > 0 or topic_compare_rows and topic_compare_rows|length > 0 %}
+      <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" crossorigin="anonymous"></script>
+      <script id="tfidf-chart-data" type="application/json">{{ tfidf_rows | tojson if tfidf_rows and tfidf_rows|length > 0 else [] }}</script>
+      <script id="phrase-chart-data" type="application/json">{{ phrase_rows | tojson if phrase_rows and phrase_rows|length > 0 else [] }}</script>
+      <script id="topic-chart-data" type="application/json">{{ topic_rows | tojson if topic_rows and topic_rows|length > 0 else [] }}</script>
+      <script id="topic-compare-chart-data" type="application/json">{{ topic_compare_rows | tojson if topic_compare_rows and topic_compare_rows|length > 0 else [] }}</script>
+      <script>
+        (function () {
+          function toNumber(v) {
+            return typeof v === "number" ? v : parseInt(v, 10) || 0;
+          }
+
+          const root = document.documentElement;
+          const tickColor = getComputedStyle(root).getPropertyValue("--bs-secondary-color") || "#6c757d";
+          const gridColor = "rgba(0,0,0,0.06)";
+
+          const tfidfEl = document.getElementById("tfidf-chart-data");
+          const tfidfRows = JSON.parse((tfidfEl && tfidfEl.textContent) || "[]");
+          const tfidfLabels = tfidfRows.map(function (r) { return String(r.keyword ?? ""); }).reverse();
+          const tfidfValues = tfidfRows.map(function (r) { return parseFloat(r.tfidf_score) || 0; }).reverse();
+          const tfidfCanvas = document.getElementById("tfidfChart");
+          if (tfidfCanvas && typeof Chart !== "undefined" && tfidfLabels.length > 0) {
+            new Chart(tfidfCanvas.getContext("2d"), {
+              type: "bar",
+              data: {
+                labels: tfidfLabels,
+                datasets: [{
+                  label: "tfidf_score",
+                  data: tfidfValues,
+                  backgroundColor: "rgba(255, 193, 7, 0.65)",
+                  borderColor: "rgba(255, 193, 7, 1)",
+                  borderWidth: 1,
+                  borderRadius: 4,
+                  maxBarThickness: 22,
+                }],
+              },
+              options: {
+                indexAxis: "y",
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                  legend: { display: false },
+                  title: {
+                    display: true,
+                    text: "TF-IDF 痛點候選詞（區分力）",
+                    color: tickColor.trim() || "#6c757d",
+                    font: { size: 14, weight: "600" },
+                  },
+                },
+                scales: {
+                  x: { beginAtZero: true, ticks: { color: tickColor.trim() }, grid: { color: gridColor } },
+                  y: { ticks: { color: tickColor.trim(), autoSkip: false, font: { size: 11 } }, grid: { display: false } },
+                },
+              },
+            });
+          }
+
+          const phraseEl = document.getElementById("phrase-chart-data");
+          const phraseRows = JSON.parse((phraseEl && phraseEl.textContent) || "[]");
+          const phraseLabels = phraseRows.map(function (r) { return String(r.phrase ?? ""); }).reverse();
+          const phraseValues = phraseRows.map(function (r) { return parseFloat(r.pmi_score) || 0; }).reverse();
+          const phraseCanvas = document.getElementById("phrasePmiChart");
+          if (phraseCanvas && typeof Chart !== "undefined" && phraseLabels.length > 0) {
+            new Chart(phraseCanvas.getContext("2d"), {
+              type: "bar",
+              data: {
+                labels: phraseLabels,
+                datasets: [{
+                  label: "pmi_score",
+                  data: phraseValues,
+                  backgroundColor: "rgba(25, 135, 84, 0.65)",
+                  borderColor: "rgba(25, 135, 84, 1)",
+                  borderWidth: 1,
+                  borderRadius: 4,
+                  maxBarThickness: 22,
+                }],
+              },
+              options: {
+                indexAxis: "y",
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                  legend: { display: false },
+                  title: {
+                    display: true,
+                    text: "PMI 片語候選",
+                    color: tickColor.trim() || "#6c757d",
+                    font: { size: 14, weight: "600" },
+                  },
+                },
+                scales: {
+                  x: { beginAtZero: true, ticks: { color: tickColor.trim() }, grid: { color: gridColor } },
+                  y: { ticks: { color: tickColor.trim(), autoSkip: false, font: { size: 11 } }, grid: { display: false } },
+                },
+              },
+            });
+          }
+
+          const topicEl = document.getElementById("topic-chart-data");
+          const topicRows = JSON.parse((topicEl && topicEl.textContent) || "[]");
+          const topicLabels = topicRows.map(function (r) { return String(r.topic ?? ""); }).reverse();
+          const topicValues = topicRows.map(function (r) { return toNumber(r.frequency); }).reverse();
+          const topicCanvas = document.getElementById("topicFreqChart");
+          if (topicCanvas && typeof Chart !== "undefined" && topicLabels.length > 0) {
+            new Chart(topicCanvas.getContext("2d"), {
+              type: "bar",
+              data: {
+                labels: topicLabels,
+                datasets: [
+                  {
+                    label: "frequency",
+                    data: topicValues,
+                    backgroundColor: "rgba(25, 135, 84, 0.65)",
+                    borderColor: "rgba(25, 135, 84, 1)",
+                    borderWidth: 1,
+                    borderRadius: 4,
+                    maxBarThickness: 28,
+                  },
+                ],
+              },
+              options: {
+                indexAxis: "y",
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                  legend: { display: false },
+                  title: {
+                    display: true,
+                    text: "Top 痛點主題（最新快照）",
+                    color: tickColor.trim() || "#6c757d",
+                    font: { size: 14, weight: "600" },
+                  },
+                },
+                scales: {
+                  x: {
+                    beginAtZero: true,
+                    ticks: { color: tickColor.trim() },
+                    grid: { color: gridColor },
+                    title: { display: true, text: "frequency", color: tickColor.trim(), font: { size: 11 } },
+                  },
+                  y: {
+                    ticks: {
+                      color: tickColor.trim(),
+                      autoSkip: false,
+                      font: { size: 12 },
+                    },
+                    grid: { display: false },
+                  },
+                },
+              },
+            });
+          }
+
+          const topicCompareEl = document.getElementById("topic-compare-chart-data");
+          const topicCompareRows = JSON.parse((topicCompareEl && topicCompareEl.textContent) || "[]");
+          const topicCompareCanvas = document.getElementById("topicCompareChart");
+          if (topicCompareCanvas && typeof Chart !== "undefined" && topicCompareRows.length > 0) {
+            const snapshotLabels = Array.from(new Set(topicCompareRows.map(function (r) { return String(r.snapshot_at ?? ""); })));
+            const topicNames = Array.from(new Set(topicCompareRows.map(function (r) { return String(r.topic ?? ""); })));
+            const palette = [
+              "rgba(13,110,253,0.7)",
+              "rgba(25,135,84,0.7)",
+              "rgba(255,193,7,0.7)",
+              "rgba(220,53,69,0.7)",
+              "rgba(111,66,193,0.7)",
+              "rgba(32,201,151,0.7)",
+            ];
+            const datasets = topicNames.map(function (topic, idx) {
+              const data = snapshotLabels.map(function (snap) {
+                const hit = topicCompareRows.find(function (r) { return String(r.snapshot_at) === snap && String(r.topic) === topic; });
+                return hit ? toNumber(hit.frequency) : 0;
+              });
+              const color = palette[idx % palette.length];
+              return {
+                label: topic,
+                data: data,
+                backgroundColor: color,
+                borderColor: color.replace("0.7", "1"),
+                borderWidth: 1,
+              };
+            });
+
+            new Chart(topicCompareCanvas.getContext("2d"), {
+              type: "bar",
+              data: {
+                labels: snapshotLabels,
+                datasets: datasets,
+              },
+              options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                  title: {
+                    display: true,
+                    text: "痛點主題快照對照（多快照）",
+                    color: tickColor.trim() || "#6c757d",
+                    font: { size: 14, weight: "600" },
+                  },
+                },
+                scales: {
+                  x: {
+                    ticks: { color: tickColor.trim() },
+                    grid: { color: gridColor },
+                  },
+                  y: {
+                    beginAtZero: true,
+                    ticks: { color: tickColor.trim() },
+                    grid: { color: gridColor },
+                    title: { display: true, text: "frequency", color: tickColor.trim(), font: { size: 11 } },
+                  },
+                },
+              },
+            });
+          }
+        })();
+      </script>
+    {% endif %}
+    {% if selected_dataset_id %}
+      <script id="topic-snap-del-dataset-data" type="application/json">{{ selected_dataset_id|tojson }}</script>
+      <script>
+        (function () {
+          var dsEl = document.getElementById("topic-snap-del-dataset-data");
+          var ds = dsEl ? JSON.parse(dsEl.textContent || '""') : "";
+          var sel = document.getElementById("topic-snap-del-select");
+          var tok = document.getElementById("topic-snap-del-token");
+          var out = document.getElementById("topic-snap-del-result");
+          var btnDry = document.getElementById("topic-snap-del-btn-dry");
+          var btnGo = document.getElementById("topic-snap-del-btn-go");
+          if (!sel || !out) return;
+
+          function showResult(text) {
+            out.classList.remove("d-none");
+            out.textContent = text;
+          }
+
+          function run(dry) {
+            var snap = (sel.value || "").trim();
+            if (!snap) {
+              alert("請選擇要刪除的 snapshot_at。");
+              return;
+            }
+            var headers = { "Content-Type": "application/json" };
+            if (tok && tok.value.trim()) headers["X-Admin-Token"] = tok.value.trim();
+            fetch("/delta/gold/topic-snapshot/delete", {
+              method: "POST",
+              headers: headers,
+              body: JSON.stringify({ dataset_id: ds, snapshot_at: snap, dry_run: dry }),
+            })
+              .then(function (r) {
+                return r.text().then(function (t) {
+                  return { ok: r.ok, status: r.status, t: t };
+                });
+              })
+              .then(function (x) {
+                var j;
+                try {
+                  j = JSON.parse(x.t);
+                } catch (e) {
+                  showResult(x.t || String(x.status));
+                  return;
+                }
+                showResult(JSON.stringify(j, null, 2));
+                if (x.status === 401) {
+                  alert("需要正確的 X-Admin-Token（與環境變數 ADMIN_TOKEN 相同）。");
+                }
+              })
+              .catch(function (e) {
+                showResult(String(e));
+              });
+          }
+
+          if (btnDry) btnDry.addEventListener("click", function () { run(true); });
+          if (btnGo)
+            btnGo.addEventListener("click", function () {
+              if (!confirm("確定要刪除此快照批次？此操作無法還原。")) return;
+              run(false);
+            });
+        })();
+      </script>
+    {% endif %}
+  </body>
+</html>

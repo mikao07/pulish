@@ -1,0 +1,79 @@
+{% if dictionary_status.error %}
+  <div class="alert alert-warning py-2 mb-2">檢查失敗：{{ dictionary_status.error }}</div>
+{% endif %}
+<div class="alert alert-light border small py-2 mb-3">
+  <strong>雙軌分流（痛點結論 ≠ TF-IDF 探索）：</strong>
+  <div class="mt-1 font-monospace" style="font-size: 0.78rem; line-height: 1.55">
+    Silver <code>tokens</code><br />
+    ├─ 黃金 <code>v1.0.0</code> → <code>analytics_tokens</code> → 痛點漏斗 → <code>topic_snapshot</code>
+    <span class="badge text-bg-warning text-dark ms-1">商業結論</span><br />
+    └─ 探索 <code>dev</code> → <code>tfidf_exploration_tokens</code> → TF-IDF／PMI
+    <span class="badge text-bg-secondary ms-1">調參探索</span>
+  </div>
+  <p class="text-muted mb-0 mt-2">
+    銀層<strong>不套用</strong>領域停用詞；日常調 TF-IDF 雜詞只改 <code>dic/stop_words/dev/</code>，不必重跑 Silver。
+  </p>
+</div>
+<div class="mb-2 pb-2 border-bottom">
+  <strong>黃金發行停用詞</strong>
+  <span class="badge text-bg-warning text-dark ms-1">v1.0.0 軌</span>
+  {% if dictionary_status.gold_effective_stopwords_count %}
+    <span class="text-success ms-1">{{ dictionary_status.gold_release_lexicon_version or dictionary_status.gold_lexicon_version or '—' }}</span>
+    <span class="text-muted ms-1">
+      · merged {{ dictionary_status.gold_stopwords_merged_count or '—' }} 詞
+      · effective {{ dictionary_status.gold_effective_stopwords_count }} 詞
+      · 保護 {{ dictionary_status.gold_protected_terms_count or '—' }} 詞
+    </span>
+    {% if dictionary_status.gold_release_lexicon_content_hash %}
+      <br /><span class="text-muted">hash</span>
+      <code class="small">{{ dictionary_status.gold_release_lexicon_content_hash[:16] }}…</code>
+    {% endif %}
+    {% if dictionary_status.gold_release_stopwords_path or dictionary_status.gold_stopwords_path %}
+      <br /><code class="small">{{ dictionary_status.gold_release_stopwords_path or dictionary_status.gold_stopwords_path }}</code>
+    {% endif %}
+  {% else %}
+    <span class="text-muted ms-1">金層 ETL 時載入</span>
+  {% endif %}
+</div>
+<div class="mb-2">
+  <strong>探索測試停用詞</strong>
+  <span class="badge text-bg-secondary ms-1">dev 軌</span>
+  {% if dictionary_status.gold_exploration_lexicon_version %}
+    <span class="text-success ms-1">{{ dictionary_status.gold_exploration_lexicon_version }}</span>
+    <span class="text-muted ms-1">
+      · merged {{ dictionary_status.gold_exploration_merged_count or '—' }} 詞
+    </span>
+    {% if dictionary_status.gold_exploration_lexicon_content_hash %}
+      <br /><span class="text-muted">hash</span>
+      <code class="small">{{ dictionary_status.gold_exploration_lexicon_content_hash[:16] }}…</code>
+    {% endif %}
+    {% if dictionary_status.gold_exploration_stopwords_path %}
+      <br /><code class="small">{{ dictionary_status.gold_exploration_stopwords_path }}</code>
+    {% endif %}
+  {% else %}
+    <span class="text-muted ms-1">—</span>
+  {% endif %}
+</div>
+<div class="mb-0">
+  <strong>正式版登記</strong>
+  {% if dictionary_status.manifest_release_id %}
+    <br /><span class="text-muted">版本編號</span>
+    <code class="small">{{ dictionary_status.manifest_release_id }}</code>
+    {% if dictionary_status.manifest_approved_snapshot_at %}
+      <br /><span class="text-muted">核准時間</span>
+      <span class="small">{{ dictionary_status.manifest_approved_snapshot_at | display_time }}</span>
+      {% if dictionary_status.manifest_processed_image_count is not none %}
+        <br /><span class="text-muted">納入截圖</span>
+        <span class="small">{{ dictionary_status.manifest_processed_image_count }} 張</span>
+      {% endif %}
+    {% else %}
+      <br /><span class="text-warning">尚未核准正式版（需執行管線守護神核准）</span>
+    {% endif %}
+  {% else %}
+    {% if dictionary_status.dataset_id %}
+      <span class="text-muted ms-1">未載入 manifest（請確認 manifests/{{ dictionary_status.dataset_id }}.json 存在）</span>
+    {% else %}
+      <span class="text-muted ms-1">請在頂部導覽選擇 dataset_id（例如 drinks）</span>
+    {% endif %}
+  {% endif %}
+</div>
