@@ -11,6 +11,36 @@
 
 ---
 
+## 畫面預覽
+
+以下為 PoC 實際畫面（`dataset_id=drinks`）。無法本機啟動時，可先由此了解管線與 Dashboard 產出。
+
+### 管線（Bronze → Silver → Gold）
+
+Medallion 各層實際操作頁：OCR 寫入、銀層分詞、金層 TF-IDF 落盤；各層可獨立重建。
+
+![管線：Bronze → Silver → Gold](meeting_png/pipeline.png)
+
+### 痛點正式版（核准發行）
+
+Dashboard **正式版**：讀取 manifest 核准之 `topic_snapshot`（商業痛點主軌，非 TF-IDF 探索結論）。
+
+![Dashboard 正式版：痛點主題分類](meeting_png/Dashboard_pulish.png)
+
+### 探索軌（TF-IDF / PMI）
+
+Dashboard **探索版**：TF-IDF 候選詞（Phase A）與 PMI 片語（Phase B），支援 `dev` 停用詞與規則迭代。
+
+![Dashboard 探索版：TF-IDF 與 PMI](meeting_png/Dashboard_explore.png)
+
+### 快照對照
+
+多個 `snapshot_at` 痛點頻率對照，驗證調參前後差異與管線可追溯性。
+
+![痛點主題快照對照](meeting_png/Dashboard_explore_snapshot.png)
+
+---
+
 ## 管線路線圖
 
 ```mermaid
